@@ -1,0 +1,22 @@
+# секреты
+.env
+.env.local
+
+# виртуальные окружения
+venv/
+.venv/
+env/
+
+# python
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# ide
+.idea/
+.vscode/
+
+# служебное
+*.db
+*.log
+.DS_Store
