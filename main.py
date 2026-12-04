@@ -1,0 +1,235 @@
+import asyncio
+import logging
+import datetime
+import random
+from aiogram import F, types, Router, Bot, Dispatcher
+from aiogram.fsm.state import StatesGroup, State
+from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.types import Message, InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup, ReplyKeyboardRemove
+from aiogram.utils.chat_action import ChatActionMiddleware
+import keyboards.inline
+import keyboards.reply
+import data.text
+import data.config
+from aiogram.filters import Command, CommandObject
+from aiogram.fsm.context import FSMContext
+from random import randint
+from aiogram.client.bot import DefaultBotProperties
+from aiogram.enums import ParseMode
+import requests
+import pprint
+from aiogram.types import URLInputFile
+
+bot = Bot(token=data.config.BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+dp = Dispatcher(storage=MemoryStorage())
+#otDB = BotDB("trendsetters.db") #r'/usr/rentServer/rentServer/rentServer.db'
+router = Router()
+router.my_chat_member.filter(F.chat.type == "private")
+
+
+async def main() -> None:
+    dp.include_router(router)
+    dp.message.middleware(ChatActionMiddleware())
+    await bot.delete_webhook(drop_pending_updates=True)
+
+
+
+    @router.message(Command("start"))
+    async def start(message: Message):
+        if message.from_user.id in data.config.ADMINS:
+            await message.answer(data.text.greet.format(name=message.from_user.full_name), reply_markup=keyboards.reply.menu)
+
+    @router.message(F.text == "Создать промокод")
+    async def create_promo(message: Message):
+        if message.from_user.id in data.config.ADMINS:
+            url_event_name = 'https://qtickets.ru/api/rest/v1/discounts'
+            url = 'https://qtickets.ru/api/rest/v1/promo-codes'
+            # Заголовки запроса
+            headers = {
+                'Authorization': f'Bearer {data.config.TICKETS_TOKEN}',
+                'Content-Type': 'application/json',
+                'User-Agent': 'MyApp/1.0',
+                'Accept': 'application / json',
+                'Cache-Control': 'no-cache'
+                }
+            genpromo = [random.choice('ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890') for i in range(7)]
+            textpromo = ''.join(genpromo)
+            params = {
+                    "data": {
+                        "is_active": 1,  # Промокод активен
+                        "discount_id": 43247,  # ID скидки
+                        "code": f"{textpromo}",  # Код промокода
+                        "max_uses_count": 1,  # Максимальное количество использований
+                        "active_from": None,  # Дата начала действия (None — без ограничения)
+                        "active_to": None  # Дата окончания действия (None — без ограничения)
+                    }
+            }
+            try:
+                response = await asyncio.to_thread(
+                    requests.post, url, headers=headers, json=params, timeout=15
+                )
+            except Exception as e:
+                logging.exception("qtickets.ru promo-codes request failed: %s", e)
+                await message.answer(
+                    "⚠️ Не удалось связаться с API qtickets.ru с этого сервера "
+                    "(соединение блокируется на стороне сервиса). "
+                    "Промокод не создан — попробуйте позже.",
+                    reply_markup=keyboards.reply.menu,
+                )
+                return
+
+            if response.status_code != 200:
+                logging.error(
+                    "qtickets.ru promo-codes: HTTP %s %s",
+                    response.status_code,
+                    response.text[:300],
+                )
+                await message.answer(
+                    f"⚠️ qtickets.ru вернул ошибку {response.status_code}. Промокод не создан.",
+                    reply_markup=keyboards.reply.menu,
+                )
+                return
+
+            event_name2 = "мероприятие"
+            try:
+                response_event_name = await asyncio.to_thread(
+                    requests.get, url_event_name, headers=headers, timeout=15
+                )
+                formatdata = response_event_name.json()
+                event_name2 = formatdata['data'][0]['events'][0]['name']
+            except Exception as e:
+                logging.warning("qtickets.ru discounts request failed: %s", e)
+
+            await message.answer("Промокод успешно создан", reply_markup=keyboards.reply.menu)
+            await message.answer(f'Промокод на скидку по репосту на мероприятие "{event_name2}": <code>{textpromo}</code> (промокод кликабельный)', reply_markup=keyboards.reply.menu)
+
+
+
+    @router.message(F.text == "Список скидок")
+    async def list_promo(message: Message):
+        url = 'https://qtickets.ru/api/rest/v1/discounts'
+        # Заголовки запроса
+        headers = {
+            'Authorization': f'Bearer {data.config.TICKETS_TOKEN}',
+            'Content-Type': 'application/json',
+            'User-Agent': 'MyApp/1.0'
+        }
+
+        # Отправка GET-запроса
+        try:
+            response = await asyncio.to_thread(
+                requests.get, url, headers=headers, timeout=15
+            )
+        except Exception as e:
+            logging.exception("qtickets.ru discounts request failed: %s", e)
+            await message.answer(
+                "⚠️ Не удалось связаться с API qtickets.ru с этого сервера "
+                "(соединение блокируется на стороне сервиса). Попробуйте позже.",
+                reply_markup=keyboards.reply.menu,
+            )
+            return
+
+        # Проверка статуса ответа
+        if response.status_code == 200:
+            # Вывод содержимого ответа
+            pprint.pprint(response.json())
+
+            formatdata = response.json()
+
+            try:
+                discounts = formatdata.get('data', [])
+                lines = []
+                for item in discounts[:10]:
+                    name = item.get('name') or ', '.join(
+                        ev.get('name', '') for ev in item.get('events', [])
+                    )
+                    lines.append(f"• {name or ('id ' + str(item.get('id')))}")
+                answer_text = (
+                    "Скидки qtickets.ru:\n" + "\n".join(lines)
+                    if lines
+                    else "Список скидок пуст."
+                )
+            except Exception as e:
+                logging.warning("discounts parse failed: %s", e)
+                answer_text = "✅ Ответ qtickets.ru получен (разбор структуры не удался, подробности в логе)."
+            await message.answer(answer_text, reply_markup=keyboards.reply.menu)
+            #
+            # # Основная информация о событии
+            # event_name = event['name']
+            # event_description = event['description']
+            # event_city = event['city']['name']
+            # event_address = event['place_address']
+            # event_place_name = event['place_name']
+            # event_url = event['url']
+            #
+            # # Информация о датах и времени
+            # start_date = event['shows'][0]['start_date']
+            # finish_date = event['shows'][0]['finish_date']
+            #
+            # # Постер события
+            # poster_url = event['poster']['url']
+            # event_info = f"Название события: {event_name}\nГород: {event_city}\nАдрес: {event_address}, {event_place_name}\nДата начала: {start_date}\nДата окончания: {finish_date}\nСсылка на событие: {event_url}\n\nОписание:\n{event_description}"
+            # await message.answer_photo(photo=URLInputFile(poster_url, filename="poster.jpg"), disable_notification=True)
+            # await message.answer(str(event_info), reply_markup=keyboards.reply.menu)
+        else:
+            await message.answer(f'Ошибка: {response.text}',
+                                 reply_markup=keyboards.reply.menu)
+
+    # @router.message(F.text == "Список мероприятий")
+    # async def list_events(message: Message):
+    #     url = 'https://qtickets.ru/api/rest/v1/events'
+    #     # Заголовки запроса
+    #     headers = {
+    #         'Authorization': f'Bearer {data.config.TICKETS_TOKEN}',
+    #         'Content-Type': 'application/json',
+    #         'User-Agent': 'MyApp/1.0'
+    #     }
+    #
+    #     # Отправка GET-запроса
+    #     response = requests.get(url, headers=headers)
+    #
+    #     # Проверка статуса ответа
+    #     if response.status_code == 200:
+    #         # Вывод содержимого ответа
+    #         pprint.pprint(response.json())
+    #         formatdata = response.json()
+    #
+    #         # Извлечение данных
+    #         event = formatdata['data'][0]  # Получаем первый элемент из списка событий
+    #
+    #         # Основная информация о событии
+    #         event_name = event['name']
+    #         event_description = event['description']
+    #         event_city = event['city']['name']
+    #         event_address = event['place_address']
+    #         event_place_name = event['place_name']
+    #         event_url = event['url']
+    #
+    #         # Информация о датах и времени
+    #         start_date = event['shows'][0]['start_date']
+    #         finish_date = event['shows'][0]['finish_date']
+    #
+    #         # Постер события
+    #         poster_url = event['poster']['url']
+    #         event_info = f"Название события: {event_name}\nГород: {event_city}\nАдрес: {event_address}, {event_place_name}\nДата начала: {start_date}\nДата окончания: {finish_date}\nСсылка на событие: {event_url}\n\nОписание:\n{event_description}"
+    #         await message.answer_photo(photo=URLInputFile(poster_url, filename="poster.jpg"), disable_notification=True)
+    #         await message.answer(str(event_info), reply_markup=keyboards.reply.menu)
+    #     else:
+    #         await message.answer(f'Ошибка: {response.text}',
+    #                              reply_markup=keyboards.reply.menu)
+
+
+
+    # @router.message(Command("help"))
+    # async def help_commands(message: Message):
+    #     if BotDB.is_admin(message.from_user.id):
+    #         commands = '/start\nНажмите для запуска бота\n\n/sendall [текст]\nОтправить всем уведомление с [текст сообщения]\n# /sendall Проводится тех. обслуживание бота'
+    #         await message.answer(text=commands)
+
+    await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    print("https://t.me/QticketsPromo_bot")
+    asyncio.run(main())
