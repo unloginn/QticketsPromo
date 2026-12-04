@@ -88,17 +88,17 @@ async def main() -> None:
 
     @router.message(Command("start"))
     async def start(message: Message):
-        if message.from_user.id in data.config.ADMINS:
+        if message.from_user.id in ADMINS:
             await message.answer(greet.format(name=message.from_user.full_name), reply_markup=menu)
 
     @router.message(F.text == "Создать промокод")
     async def create_promo(message: Message):
-        if message.from_user.id in data.config.ADMINS:
+        if message.from_user.id in ADMINS:
             url_event_name = 'https://qtickets.ru/api/rest/v1/discounts'
             url = 'https://qtickets.ru/api/rest/v1/promo-codes'
             # Заголовки запроса
             headers = {
-                'Authorization': f'Bearer {data.config.TICKETS_TOKEN}',
+                'Authorization': f'Bearer {TICKETS_TOKEN}',
                 'Content-Type': 'application/json',
                 'User-Agent': 'MyApp/1.0',
                 'Accept': 'application / json',
@@ -162,7 +162,7 @@ async def main() -> None:
         url = 'https://qtickets.ru/api/rest/v1/discounts'
         # Заголовки запроса
         headers = {
-            'Authorization': f'Bearer {data.config.TICKETS_TOKEN}',
+            'Authorization': f'Bearer {TICKETS_TOKEN}',
             'Content-Type': 'application/json',
             'User-Agent': 'MyApp/1.0'
         }
@@ -232,7 +232,7 @@ async def main() -> None:
     #     url = 'https://qtickets.ru/api/rest/v1/events'
     #     # Заголовки запроса
     #     headers = {
-    #         'Authorization': f'Bearer {data.config.TICKETS_TOKEN}',
+    #         'Authorization': f'Bearer {TICKETS_TOKEN}',
     #         'Content-Type': 'application/json',
     #         'User-Agent': 'MyApp/1.0'
     #     }
