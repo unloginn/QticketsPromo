@@ -12,10 +12,6 @@ from aiogram.fsm.state import StatesGroup, State
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import Message, InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from aiogram.utils.chat_action import ChatActionMiddleware
-import keyboards.inline
-import keyboards.reply
-import data.text
-import data.config
 from aiogram.filters import Command, CommandObject
 from aiogram.fsm.context import FSMContext
 from random import randint
@@ -25,7 +21,58 @@ import requests
 import pprint
 from aiogram.types import URLInputFile
 
-bot = Bot(token=data.config.BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+
+# ====== КОНФИГУРАЦИЯ (переменные окружения) ======
+"""Конфигурация бота.
+
+Все секреты берутся из переменных окружения (на Bothost — из .env,
+который указывается при создании бота). В репозитории секретов быть не должно.
+"""
+
+import os
+
+
+def _env(name, default=None):
+    value = os.getenv(name, default)
+    if value is None or not str(value).strip():
+        raise RuntimeError(
+            f"Не задана переменная окружения {name}. "
+            f"Добавьте её в .env (Bothost: настройки бота -> Переменные окружения)."
+        )
+    return str(value).strip()
+
+
+def _admins(raw):
+    items = raw.replace(";", ",").replace(" ", ",").split(",")
+    result = {int(item) for item in items if item.strip()}
+    if not result:
+        raise RuntimeError("ADMINS пуст: укажите Telegram ID администраторов через запятую")
+    return result
+
+
+# Токен бота от @BotFather (Bothost подставляет BOT_TOKEN автоматически)
+BOT_TOKEN = _env("BOT_TOKEN")
+
+# Токен API qtickets.ru (личный кабинет -> Настройки -> Основное)
+TICKETS_TOKEN = _env("TICKETS_TOKEN")
+
+# Telegram ID администраторов, которым бот отвечает
+ADMINS = _admins(_env("ADMINS"))
+# ====== ТЕКСТЫ ======
+greet = "Привет! \nЯ создан для того, чтобы сгенерировать промокод на тусу.👯\nЧерез меня.🤖\nКруто?😎"
+
+
+# ====== КЛАВИАТУРЫ ======
+
+menu = ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="Создать промокод"), KeyboardButton(text="Список скидок")]]
+                           , resize_keyboard=True)
+
+exit_kb = ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="◀️ Выйти в меню")]], resize_keyboard=True)
+
+get_contact = ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text=("📱 Отправить"), request_contact=True)]],
+                                  resize_keyboard=True)
+
+bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
 dp = Dispatcher(storage=MemoryStorage())
 #otDB = BotDB("trendsetters.db") #r'/usr/rentServer/rentServer/rentServer.db'
 router = Router()
@@ -42,7 +89,7 @@ async def main() -> None:
     @router.message(Command("start"))
     async def start(message: Message):
         if message.from_user.id in data.config.ADMINS:
-            await message.answer(data.text.greet.format(name=message.from_user.full_name), reply_markup=keyboards.reply.menu)
+            await message.answer(greet.format(name=message.from_user.full_name), reply_markup=menu)
 
     @router.message(F.text == "Создать промокод")
     async def create_promo(message: Message):
@@ -79,7 +126,7 @@ async def main() -> None:
                     "⚠️ Не удалось связаться с API qtickets.ru с этого сервера "
                     "(соединение блокируется на стороне сервиса). "
                     "Промокод не создан — попробуйте позже.",
-                    reply_markup=keyboards.reply.menu,
+                    reply_markup=menu,
                 )
                 return
 
@@ -91,7 +138,7 @@ async def main() -> None:
                 )
                 await message.answer(
                     f"⚠️ qtickets.ru вернул ошибку {response.status_code}. Промокод не создан.",
-                    reply_markup=keyboards.reply.menu,
+                    reply_markup=menu,
                 )
                 return
 
@@ -105,8 +152,8 @@ async def main() -> None:
             except Exception as e:
                 logging.warning("qtickets.ru discounts request failed: %s", e)
 
-            await message.answer("Промокод успешно создан", reply_markup=keyboards.reply.menu)
-            await message.answer(f'Промокод на скидку по репосту на мероприятие "{event_name2}": <code>{textpromo}</code> (промокод кликабельный)', reply_markup=keyboards.reply.menu)
+            await message.answer("Промокод успешно создан", reply_markup=menu)
+            await message.answer(f'Промокод на скидку по репосту на мероприятие "{event_name2}": <code>{textpromo}</code> (промокод кликабельный)', reply_markup=menu)
 
 
 
@@ -130,7 +177,7 @@ async def main() -> None:
             await message.answer(
                 "⚠️ Не удалось связаться с API qtickets.ru с этого сервера "
                 "(соединение блокируется на стороне сервиса). Попробуйте позже.",
-                reply_markup=keyboards.reply.menu,
+                reply_markup=menu,
             )
             return
 
@@ -157,7 +204,7 @@ async def main() -> None:
             except Exception as e:
                 logging.warning("discounts parse failed: %s", e)
                 answer_text = "✅ Ответ qtickets.ru получен (разбор структуры не удался, подробности в логе)."
-            await message.answer(answer_text, reply_markup=keyboards.reply.menu)
+            await message.answer(answer_text, reply_markup=menu)
             #
             # # Основная информация о событии
             # event_name = event['name']
@@ -175,10 +222,10 @@ async def main() -> None:
             # poster_url = event['poster']['url']
             # event_info = f"Название события: {event_name}\nГород: {event_city}\nАдрес: {event_address}, {event_place_name}\nДата начала: {start_date}\nДата окончания: {finish_date}\nСсылка на событие: {event_url}\n\nОписание:\n{event_description}"
             # await message.answer_photo(photo=URLInputFile(poster_url, filename="poster.jpg"), disable_notification=True)
-            # await message.answer(str(event_info), reply_markup=keyboards.reply.menu)
+            # await message.answer(str(event_info), reply_markup=menu)
         else:
             await message.answer(f'Ошибка: {response.text}',
-                                 reply_markup=keyboards.reply.menu)
+                                 reply_markup=menu)
 
     # @router.message(F.text == "Список мероприятий")
     # async def list_events(message: Message):
@@ -218,10 +265,10 @@ async def main() -> None:
     #         poster_url = event['poster']['url']
     #         event_info = f"Название события: {event_name}\nГород: {event_city}\nАдрес: {event_address}, {event_place_name}\nДата начала: {start_date}\nДата окончания: {finish_date}\nСсылка на событие: {event_url}\n\nОписание:\n{event_description}"
     #         await message.answer_photo(photo=URLInputFile(poster_url, filename="poster.jpg"), disable_notification=True)
-    #         await message.answer(str(event_info), reply_markup=keyboards.reply.menu)
+    #         await message.answer(str(event_info), reply_markup=menu)
     #     else:
     #         await message.answer(f'Ошибка: {response.text}',
-    #                              reply_markup=keyboards.reply.menu)
+    #                              reply_markup=menu)
 
 
 
